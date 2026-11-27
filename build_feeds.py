@@ -24,7 +24,7 @@ for prod, title in FEEDS.items():
     items = []
     for r in rows:
         t = datetime.datetime.strptime(r["Publish (UTC)"], "%Y-%m-%d %H:%M")
-        if r["Product"] == prod and START <= t <= end_of_day and t >= end_of_day - datetime.timedelta(hours=36):
+        if (r["Product"] == prod or (prod == "winter" and r["Product"] == "boredom")) and START <= t <= end_of_day and t >= end_of_day - datetime.timedelta(hours=36):
             items.append((t, r))
     items = sorted(items, key=lambda x: x[0], reverse=True)[:60]
     counts[prod] = len(items)
