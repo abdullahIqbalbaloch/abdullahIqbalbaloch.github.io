@@ -1,6 +1,6 @@
 """Build daily RSS feeds for Pinterest auto-publish (one feed per board/product).
 Each run includes pins whose scheduled UTC date is <= today (from schedule_master.csv),
-keeping the most recent 60 per feed. Pinterest picks up new items when it polls the feed.
+keeping only the last ~36 hours of pins per feed, so connecting a feed never dumps a backlog. Pinterest picks up new items when it polls the feed.
 Usage: python3 build_feeds.py [YYYY-MM-DD]"""
 import csv, sys, datetime, html, os
 from email.utils import format_datetime
@@ -24,7 +24,7 @@ for prod, title in FEEDS.items():
     items = []
     for r in rows:
         t = datetime.datetime.strptime(r["Publish (UTC)"], "%Y-%m-%d %H:%M")
-        if r["Product"] == prod and START <= t <= end_of_day:
+        if r["Product"] == prod and START <= t <= end_of_day and t >= end_of_day - datetime.timedelta(hours=36):
             items.append((t, r))
     items = sorted(items, key=lambda x: x[0], reverse=True)[:60]
     counts[prod] = len(items)
