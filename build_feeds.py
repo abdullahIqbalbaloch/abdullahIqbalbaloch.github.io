@@ -31,7 +31,7 @@ for prod, title in FEEDS.items():
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">', "<channel>",
            f"<title>{html.escape(title)} - Gentle Hour Prints</title>",
-           "<link>https://gentlehourprints.etsy.com</link>",
+           "<link>https://abdullahiqbalbaloch.github.io/</link>",
            f"<description>{html.escape(title)}: large print printable activities for seniors.</description>"]
     for t, r in items:
         img = RAW + r["File"]
