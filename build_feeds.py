@@ -37,7 +37,7 @@ for prod, title in FEEDS.items():
         img = RAW + r["File"]
         out += ["<item>",
                 f"<title>{html.escape(r['Title'])}</title>",
-                f"<link>{html.escape(r['Link'])}</link>",
+                f"<link>https://abdullahiqbalbaloch.github.io/{r['Product']}/?p={r['File'][:-4]}</link>",
                 f"<guid isPermaLink=\"false\">{r['File']}</guid>",
                 f"<pubDate>{format_datetime(t.replace(tzinfo=datetime.timezone.utc))}</pubDate>",
                 f"<description>{html.escape(r['Alt text'])}</description>",
