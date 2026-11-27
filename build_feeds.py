@@ -28,6 +28,8 @@ for prod, title in FEEDS.items():
             items.append((t, r))
     items = sorted(items, key=lambda x: x[0], reverse=True)[:60]
     counts[prod] = len(items)
+    if not items:
+        continue  # never replace a feed with an empty one
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">', "<channel>",
            f"<title>{html.escape(title)} - Gentle Hour Prints</title>",
