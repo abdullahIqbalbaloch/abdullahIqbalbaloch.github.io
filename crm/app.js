@@ -67,7 +67,9 @@ async function start(source, uid) {
   if (!db.demo) ok(await sb.rpc('claim_membership'));
   S.clients = await db.clients();
   if (!S.clients.length) { app.innerHTML = '<div class="in"><div class="w"><h2>No client yet</h2><p>Your login works, but nobody has added you to a client. Ask your admin to add your email under Team.</p><div><button class="b" data-do="out">Sign out</button></div></div><div class="y"></div></div>'; S = null; return; }
-  await pick(S.clients[0].id);
+  const [, cid, lid] = /^#lead\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/.exec(location.hash) || [];
+  await pick((S.clients.find(c => c.id === cid) || S.clients[0]).id);
+  if (lid && S.leads.some(l => l.id === lid)) { S.open = lid; drawer(); }
 }
 async function pick(id) { S.client = S.clients.find(c => c.id === id); S.open = null; await reload(); }
 async function reload() { const d = await db.load(S.client.id); Object.assign(S, d); S.me = db.demo ? S.members[0] : S.members.find(m => m.user_id === S.uid); draw(); }
@@ -76,6 +78,7 @@ async function reload() { const d = await db.load(S.client.id); Object.assign(S,
 function draw() {
   const V = [['dash', 'Dashboard'], ['leads', 'Leads'], ['orders', 'Orders'], ['team', 'Team']];
   app.innerHTML = `${db.demo ? '<p class="demo">Demo with made-up data. Changes disappear when you close this page.</p>' : ''}<header><div class="hd"><select id="cl" aria-label="Client">${opt(S.clients.map(c => [c.id, c.name]), S.client.id)}</select><nav aria-label="Main">${V.map(([k, t]) => `<button data-view="${k}"${S.view === k ? ' aria-current="page"' : ''}>${t}</button>`).join('')}</nav><div class="me"><span>${esc(S.me?.name)}</span><button data-do="out">${db.demo ? 'Leave demo' : 'Sign out'}</button></div></div></header><main>${{ dash, leads, orders, team }[S.view]()}</main>`;
+  if (S.view === 'team' && isAdmin()) teleDraw();
   drawer();
 }
 const nameOf = id => S.members.find(m => m.id === id)?.name || '';
@@ -110,10 +113,27 @@ function orders() {
   const $m = seesMoney(), O = [...S.orders].sort((a, b) => b.signed_on.localeCompare(a.signed_on));
   return `<div class="bar"><h1>Orders</h1><p class="soft">Open a lead to add an order.</p></div><section class="pn">${O.length ? `<div class="sc"><table><thead><tr><th>Customer</th><th>Job</th><th>Signed</th><th>Install</th><th>Status</th><th>Review</th><th class="n">Price</th>${$m ? '<th class="n">Cost</th><th class="n">Profit</th>' : ''}</tr></thead><tbody>${O.map(o => { const l = S.leads.find(x => x.id === o.lead_id), c = S.order_costs.find(x => x.order_id === o.id); return `<tr><td><button class="txt" data-lead="${o.lead_id}">${esc(l?.name)}</button>${l?.is_test ? ' <i class="tg t">Test</i>' : ''}</td><td>${esc(o.title)}</td><td>${show(o.signed_on)}</td><td>${show(o.install_on) || 'Not set'}</td><td>${o.status}</td><td>${o.review_received ? 'Yes' : 'Not yet'}</td><td class="n">${money(o.price)}</td>${$m ? `<td class="n">${c ? money(c.cost) : 'Missing'}</td><td class="n">${c ? money(o.price - c.cost) : ''}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>` : '<p>No orders yet. When a lead signs, open it and add the price.</p>'}</section>`;
 }
+async function tele(action) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(URL_ + '/functions/v1/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + data.session?.access_token }, body: JSON.stringify({ action, client: S.client.id }) });
+  const b = await r.json(); if (!r.ok) throw Error(b.error || 'Telegram is not answering. Please try again.'); return b;
+}
+async function teleDraw(links) {
+  const cid = S.client.id, put = h => { const el = $('#tele'); if (el && S?.client.id === cid) el.innerHTML = h; };
+  if (!$('#tele')) return;
+  if (links) return put(`<p>Pick where alerts go. The link works once, for 15 minutes.</p><div class="row"><a class="b p" target="_blank" rel="noopener" href="${esc(links.group)}">Add to a group</a><a class="b" target="_blank" rel="noopener" href="${esc(links.me)}">Send only to me</a></div><button class="txt" data-do="telecheck">I have added it, check now</button>`);
+  if (db.demo) return put('<p>Sends every new lead to your team\'s Telegram group, and a reminder when nobody has called within 15 minutes.</p>');
+  try {
+    const t = await tele('status');
+    put(!t.ready ? '<p>The bot token is not in Supabase yet. Add it as TELEGRAM_BOT_TOKEN, then check again.</p><button class="b" data-do="telecheck">Check again</button>'
+      : t.connected ? `<p>Connected to <b>${esc(t.title)}</b>.</p>${t.error ? `<p class="err">Last alert failed: ${esc(t.error)}</p>` : ''}<div class="row"><button class="b" data-do="teletest">Send a test message</button><button class="b" data-do="teleconnect">Change group</button><button class="b red" data-do="teleoff">Disconnect</button></div>`
+      : '<p>Your bot is ready. Connect it to your team\'s group.</p><button class="b p" data-do="teleconnect">Connect Telegram</button>');
+  } catch (e) { put(`<p class="err">${esc(e.message)}</p><button class="b" data-do="telecheck">Try again</button>`); }
+}
 function team() {
   const a = isAdmin();
   return `<div class="bar"><h1>Team</h1></div><div class="two"><section class="pn"><h2>People</h2><div class="sc"><table><thead><tr><th>Name</th><th>Role</th><th>Login</th>${a ? '<th></th>' : ''}</tr></thead><tbody>${S.members.map(m => `<tr><td>${esc(m.name)}</td><td>${ROLES[m.role]}</td><td>${m.user_id ? 'Active' : 'Not used yet'}</td>${a ? `<td>${m.id === S.me.id ? '' : `<button class="txt" data-do="delmember" data-id="${m.id}">Remove</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>${a ? `<form data-form="member" class="row"><label class="f">Name<input name="name" required maxlength="80"></label><label class="f">Email<input name="email" type="email" required></label><label class="f">Role<select name="role">${opt(Object.entries(ROLES), 'sales')}</select></label><button class="b p">Add person</button></form><p class="soft">Then create their login in Supabase: Authentication, Users, Add user, with the same email.</p>` : ''}<p class="soft">Sales can see leads, comments and prices, but not costs or profit.</p></section>
-  <section class="pn">${a ? `<h2>Profit split</h2>${S.profit_split.length ? `<table>${S.profit_split.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${+p.pct}%</td><td class="n"><button class="txt" data-do="delsplit" data-id="${p.id}">Remove</button></td></tr>`).join('')}</table>` : ''}<form data-form="split" class="row"><label class="f">Name<input name="name" required maxlength="80"></label><label class="f">Share (%)<input name="pct" type="number" min="0.01" max="100" step="0.01" required></label><button class="b">Add share</button></form><h2>Landing page</h2><label class="ck"><input type="checkbox" id="acc"${S.client.accepting_leads ? ' checked' : ''}>Accept new leads from the form</label><label class="ck"><input type="checkbox" id="tm"${S.client.test_mode ? ' checked' : ''}>Mark form leads as tests</label><p class="soft">Turn test marking off on launch day.</p>${db.demo ? '' : '<h2>New client</h2><form data-form="client" class="row"><label class="f">Business name<input name="name" required maxlength="120"></label><label class="f">Short name<input name="slug" required pattern="[a-z0-9\\-]{2,40}" placeholder="dublin-cleaning"></label><label class="f">Services, separated by commas<input name="brands"></label><button class="b">Add client</button></form>'}` : ''}${db.demo ? '' : '<h2>Your password</h2><form data-form="pass" class="row"><label class="f">New password<input name="password" type="password" minlength="10" autocomplete="new-password" required></label><button class="b">Change password</button></form>'}</section></div>`;
+  <section class="pn">${a ? `<h2>Profit split</h2>${S.profit_split.length ? `<table>${S.profit_split.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${+p.pct}%</td><td class="n"><button class="txt" data-do="delsplit" data-id="${p.id}">Remove</button></td></tr>`).join('')}</table>` : ''}<form data-form="split" class="row"><label class="f">Name<input name="name" required maxlength="80"></label><label class="f">Share (%)<input name="pct" type="number" min="0.01" max="100" step="0.01" required></label><button class="b">Add share</button></form><h2>Telegram alerts</h2><div id="tele" class="cm"><p class="soft">Checking</p></div><h2>Landing page</h2><label class="ck"><input type="checkbox" id="acc"${S.client.accepting_leads ? ' checked' : ''}>Accept new leads from the form</label><label class="ck"><input type="checkbox" id="tm"${S.client.test_mode ? ' checked' : ''}>Mark form leads as tests</label><p class="soft">Turn test marking off on launch day.</p>${db.demo ? '' : '<h2>New client</h2><form data-form="client" class="row"><label class="f">Business name<input name="name" required maxlength="120"></label><label class="f">Short name<input name="slug" required pattern="[a-z0-9\\-]{2,40}" placeholder="dublin-cleaning"></label><label class="f">Services, separated by commas<input name="brands"></label><button class="b">Add client</button></form>'}` : ''}${db.demo ? '' : '<h2>Your password</h2><form data-form="pass" class="row"><label class="f">New password<input name="password" type="password" minlength="10" autocomplete="new-password" required></label><button class="b">Change password</button></form>'}</section></div>`;
 }
 
 /* ---- side panel ---- */
@@ -153,6 +173,8 @@ document.addEventListener('click', e => {
     newlead: () => { S.open = 'new'; drawer(); }, close,
     dellead: () => { if (t.dataset.sure) run(async () => { const id = S.open; await db.del('leads', id); S.open = null; await reload(); }, 'Lead deleted'); else { t.dataset.sure = 1; t.textContent = 'Press again to delete it for good'; } },
     delmember: () => { if (t.dataset.sure) run(async () => { await db.del('members', t.dataset.id); await reload(); }, 'Person removed'); else { t.dataset.sure = 1; t.textContent = 'Press again to remove'; } },
+    telecheck: () => teleDraw(), teleconnect: () => run(async () => teleDraw(await tele('connect'))), teletest: () => run(() => tele('test'), 'Test message sent'),
+    teleoff: () => { if (t.dataset.sure) run(async () => { await tele('disconnect'); await teleDraw(); }, 'Telegram disconnected'); else { t.dataset.sure = 1; t.textContent = 'Press again to disconnect'; } },
     delsplit: () => run(async () => { await db.del('profit_split', t.dataset.id); await reload(); }, 'Share removed')
   };
   A[t.dataset.do]?.();
@@ -195,7 +217,7 @@ document.addEventListener('submit', e => {
   run(F[f.dataset.form]).finally(() => { if (btn.isConnected) btn.disabled = false; });
 });
 /* new leads appear by themselves while nobody is typing */
-setInterval(() => { if (S && db && !db.demo && !S.open && document.visibilityState === 'visible' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) reload().catch(() => {}); }, 30000);
+setInterval(() => { if (S && db && !db.demo && !S.open && S.view !== 'team' && document.visibilityState === 'visible' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) reload().catch(() => {}); }, 30000);
 
 (async () => {
   try { sb = supabase.createClient(URL_, KEY); if (location.hash === '#demo') return start(sample()); const { data } = await sb.auth.getSession(); data.session ? await start(live, data.session.user.id) : signIn(); }
