@@ -71,7 +71,7 @@ async function start(source, uid) {
   await pick((S.clients.find(c => c.id === cid) || S.clients[0]).id);
   if (lid && S.leads.some(l => l.id === lid)) { S.open = lid; drawer(); }
 }
-async function pick(id) { S.client = S.clients.find(c => c.id === id); S.open = null; await reload(); }
+async function pick(id) { S.client = S.clients.find(c => c.id === id); S.open = null; S.dashTests = undefined; await reload(); }
 async function reload() { const d = await db.load(S.client.id); Object.assign(S, d); S.me = db.demo ? S.members[0] : S.members.find(m => m.user_id === S.uid); draw(); }
 
 /* ---- screens ---- */
@@ -82,6 +82,7 @@ function draw() {
   drawer();
 }
 const nameOf = id => S.members.find(m => m.id === id)?.name || '';
+const withTests = () => S.dashTests ?? !!S.client.test_mode;
 const real = l => S.tests || !l.is_test;
 function leads() {
   const q = S.q.toLowerCase(), L = S.leads.filter(l => real(l) && (!S.brand || l.brand === S.brand) && (!S.who || l.assigned_to === S.who) && (!q || [l.name, l.phone, l.zip, l.email].join(' ').toLowerCase().includes(q))).sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -94,8 +95,8 @@ function card(l) {
   return `<button class="lc" draggable="true" data-lead="${l.id}"><b>${esc(l.name)}</b><span>${l.brand ? `<i class="tg">${esc(l.brand)}</i>` : ''}${l.is_test ? '<i class="tg t">Test</i>' : ''}${show(l.created_at)}</span>${l.assigned_to ? `<span>${esc(nameOf(l.assigned_to))}${n ? `, ${n} comment${n > 1 ? 's' : ''}` : ''}</span>` : n ? `<span>${n} comment${n > 1 ? 's' : ''}</span>` : ''}${live_ && l.follow_up ? `<span class="${l.follow_up <= t ? 'due' : ''}">${l.follow_up < t ? 'Overdue: ' : l.follow_up === t ? 'Follow up today: ' : 'Follow up '}${show(l.follow_up)}</span>` : ''}</button>`;
 }
 function numbers() {
-  const inM = d => (d.length === 10 ? d : day(new Date(d))).slice(0, 7) === S.month, tests = new Set(S.leads.filter(l => l.is_test).map(l => l.id));
-  const L = S.leads.filter(l => !l.is_test && inM(l.created_at)), O = S.orders.filter(o => !tests.has(o.lead_id) && o.status !== 'Cancelled' && inM(o.signed_on));
+  const inM = d => (d.length === 10 ? d : day(new Date(d))).slice(0, 7) === S.month, tests = new Set(withTests() ? [] : S.leads.filter(l => l.is_test).map(l => l.id));
+  const L = S.leads.filter(l => !tests.has(l.id) && inM(l.created_at)), O = S.orders.filter(o => !tests.has(o.lead_id) && o.status !== 'Cancelled' && inM(o.signed_on));
   const cost = o => S.order_costs.find(c => c.order_id === o.id), rev = O.reduce((s, o) => s + +o.price, 0), miss = O.filter(o => !cost(o)).length, cst = O.reduce((s, o) => s + +(cost(o)?.cost || 0), 0);
   const mc = S.monthly_costs.find(m => m.month.slice(0, 7) === S.month), ads = +(mc?.ads || 0), fees = +(mc?.fees || 0);
   const calls = L.filter(l => l.first_called_at).map(l => (new Date(l.first_called_at) - new Date(l.created_at)) / 6e4).sort((a, b) => a - b), h = calls.length >> 1;
@@ -104,8 +105,8 @@ function numbers() {
 const mins = m => m < 60 ? Math.round(m) + ' min' : m < 2880 ? (m / 60).toFixed(1) + ' hours' : Math.round(m / 1440) + ' days';
 function dash() {
   const n = numbers(), $m = seesMoney(), max = Math.max(1, ...STAGES.map(s => n.L.filter(l => l.stage === s).length));
-  const k = [['Leads', n.L.length, 'received this month'], ['Signed jobs', n.O.length, 'signed this month', 1], ['Time to first call', n.call === null ? 'None yet' : mins(n.call), 'middle value, goal is 5 min'], ...($m ? [['Cost per signed job', n.O.length && n.mk ? money(n.mk / n.O.length) : 'None yet', 'ads and fees']] : [['Follow-ups due', S.leads.filter(l => !l.is_test && l.follow_up && l.follow_up <= day() && !['Signed', 'Lost'].includes(l.stage)).length, 'today or overdue']])];
-  return `<div class="bar"><h1>Dashboard</h1><label class="f">Month<input type="month" id="month" value="${S.month}"></label></div><div class="kp">${k.map(([t, v, s, y]) => `<div class="${y ? 'y' : ''}"><span>${t}</span><b>${v}</b><span>${s}</span></div>`).join('')}</div>
+  const k = [['Leads', n.L.length, 'received this month'], ['Signed jobs', n.O.length, 'signed this month', 1], ['Time to first call', n.call === null ? 'None yet' : mins(n.call), 'middle value, goal is 5 min'], ...($m ? [['Cost per signed job', n.O.length && n.mk ? money(n.mk / n.O.length) : 'None yet', 'ads and fees']] : [['Follow-ups due', S.leads.filter(l => (withTests() || !l.is_test) && l.follow_up && l.follow_up <= day() && !['Signed', 'Lost'].includes(l.stage)).length, 'today or overdue']])];
+  return `<div class="bar"><h1>Dashboard</h1><label class="f">Month<input type="month" id="month" value="${S.month}"></label></div>${S.leads.some(l => l.is_test) ? `<div class="tn"><label class="ck"><input type="checkbox" id="dtests"${withTests() ? ' checked' : ''}>Count test leads</label><p>${withTests() ? 'These numbers include test leads, so they are not real results.' : 'Test leads are not counted in these numbers.'}</p></div>` : ''}<div class="kp">${k.map(([t, v, s, y]) => `<div class="${y ? 'y' : ''}"><span>${t}</span><b>${v}</b><span>${s}</span></div>`).join('')}</div>
   <div class="two"><section class="pn"><h2>Where this month's leads are now</h2>${STAGES.map(s => { const x = n.L.filter(l => l.stage === s).length; return `<div class="fr"><span>${s}</span><progress max="${max}" value="${x}" aria-label="${s}"></progress><b>${x}</b></div>`; }).join('')}</section>
   ${$m ? `<section class="pn"><h2>Profit this month</h2><table>${[['Sales', n.rev], ['Job costs', -n.cst], ['Ads', -n.ads], ['Fees', -n.fees]].map(([t, v]) => `<tr><td>${t}</td><td class="n">${money(v)}</td></tr>`).join('')}<tr class="tot"><td>Profit to share</td><td class="n">${money(n.net)}</td></tr>${S.profit_split.map(p => `<tr><td>${esc(p.name)}, ${+p.pct}%</td><td class="n">${money(n.net * p.pct / 100)}</td></tr>`).join('')}</table>${n.miss ? `<p class="err">${n.miss} signed job${n.miss > 1 ? 's have' : ' has'} no cost yet, so profit looks too high.</p>` : ''}<form class="row" data-form="monthly"><label class="f">Ad spend ($)<input name="ads" type="number" min="0" step="0.01" value="${n.ads}"></label><label class="f">Service fees ($)<input name="fees" type="number" min="0" step="0.01" value="${n.fees}"></label><button class="b">Save costs</button></form></section>` : ''}</div>`;
 }
@@ -148,7 +149,7 @@ function drawer() {
   <dl class="dl"><dt>Phone</dt><dd>${tel ? `<a href="tel:${esc(tel)}">${esc(l.phone)}</a>` : 'Not given'}</dd>${l.email ? `<dt>Email</dt><dd>${esc(l.email)}</dd>` : ''}<dt>ZIP</dt><dd>${esc(l.zip) || 'Not given'}</dd><dt>Service</dt><dd>${esc(l.brand)}</dd><dt>Source</dt><dd>${esc([l.source, l.campaign, l.ad].filter(Boolean).join(', '))}</dd>${Object.entries(l.answers || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}<dt>Can we text?</dt><dd>${l.consent_at ? 'Yes, agreed ' + show(l.consent_at) : 'No permission saved'}</dd></dl>
   <details><summary class="txt">Edit details</summary><form data-form="edit" class="cm">${fields(l)}<button class="b">Save details</button></form></details>
   <section><h3>Orders</h3>${O.map(orderForm).join('')}<details${l.stage === 'Signed' && !O.length ? ' open' : ''}><summary class="txt">Add an order</summary>${orderForm({ title: l.answers?.Wants || l.brand, price: '', signed_on: day(), status: 'Booked' })}</details></section>
-  <section><h3>Comments</h3><form data-form="comment" class="cm"><label class="f">Write a comment<textarea name="body" maxlength="4000" required></textarea></label><button class="b p">Post comment</button></form><div class="cm">${C.map(c => c.kind === 'activity' ? `<div class="ac">${esc(c.body)}, ${esc(c.author_name)}, ${when(c.created_at)}</div>` : `<div><small>${esc(c.author_name)}, ${when(c.created_at)}</small>${esc(c.body)}</div>`).join('') || '<p class="soft">No comments yet.</p>'}</div></section>
+  <section><h3>Comments</h3><form data-form="comment" class="cm"><label class="f">Write a comment<textarea name="body" maxlength="4000" required></textarea></label><button class="b p">Post comment</button></form><div class="cm list">${C.map(c => c.kind === 'activity' ? `<div class="ac">${esc(c.body)}, ${esc(c.author_name)}, ${when(c.created_at)}</div>` : `<div><small>${esc(c.author_name)}, ${when(c.created_at)}</small>${esc(c.body)}</div>`).join('') || '<p class="soft">No comments yet.</p>'}</div></section>
   ${canDelete() ? '<div><button class="b s red" data-do="dellead">Delete lead</button></div>' : ''}`);
 }
 const fields = l => `<div class="row"><label class="f">Name<input name="name" required maxlength="120" value="${esc(l.name)}"></label><label class="f">Phone<input name="phone" type="tel" maxlength="40" value="${esc(l.phone)}"></label></div><div class="row"><label class="f">Email<input name="email" type="email" maxlength="200" value="${esc(l.email)}"></label><label class="f">ZIP<input name="zip" maxlength="12" value="${esc(l.zip)}"></label><label class="f">Service<select name="brand">${opt([...new Set([...S.client.brands, l.brand || ''])].filter((b, i) => b || !S.client.brands.length), l.brand)}</select></label></div>`;
@@ -182,7 +183,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target, v = t.value, up = (r, m = 'Saved') => run(async () => { await db.set('leads', S.open, r); await reload(); }, m);
   ({
-    cl: () => run(() => pick(v)), brand: () => { S.brand = v; draw(); }, who: () => { S.who = v; draw(); }, tests: () => { S.tests = t.checked; draw(); }, month: () => { if (v) { S.month = v; draw(); } },
+    cl: () => run(() => pick(v)), brand: () => { S.brand = v; draw(); }, who: () => { S.who = v; draw(); }, tests: () => { S.tests = t.checked; draw(); }, dtests: () => { S.dashTests = t.checked; draw(); }, month: () => { if (v) { S.month = v; draw(); } },
     stage: () => move(S.open, v), own: () => up({ assigned_to: v || null }), fu: () => up({ follow_up: v || null }), lost: () => up({ lost_reason: v }),
     acc: () => run(async () => { Object.assign(S.client, await db.set('clients', S.client.id, { accepting_leads: t.checked })); }, 'Saved'), tm: () => run(async () => { Object.assign(S.client, await db.set('clients', S.client.id, { test_mode: t.checked })); }, 'Saved')
   })[t.id]?.();
